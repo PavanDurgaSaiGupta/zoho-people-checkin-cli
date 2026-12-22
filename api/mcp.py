@@ -126,10 +126,14 @@ def _bootstrap_csrf(opener: urllib.request.OpenerDirector, cj: http.cookiejar.Co
 def _post_attendance(
     opener: urllib.request.OpenerDirector,
     form_data: dict[str, Any],
+    query_mode: str | None = None,
 ) -> tuple[int, str, str]:
     encoded = urllib.parse.urlencode(form_data).encode("utf-8")
+    url = f"{DEFAULT_ZOHO_URL}/AttendanceAction.zp"
+    if query_mode:
+        url = f"{url}?mode={urllib.parse.quote(query_mode)}"
     req = urllib.request.Request(
-        f"{DEFAULT_ZOHO_URL}/AttendanceAction.zp",
+        url,
         data=encoded,
         headers={
             "Referer": f"{DEFAULT_ZOHO_URL}/zp",
@@ -199,19 +203,21 @@ def _tool_attendance(action: str, args: dict[str, Any]) -> dict[str, Any]:
 
     lat = args.get("latitude") or DEFAULT_LAT
     lng = args.get("longitude") or DEFAULT_LNG
+    mode = "punchIn" if action == "checkin" else "punchOut"
     payload: dict[str, Any] = {
-        "mode": "checkIn" if action == "checkin" else "checkOut",
-        "isFromWeb": "true",
+        "mode": mode,
         "latitude": str(lat),
         "longitude": str(lng),
+        "accuracy": "20",
     }
     if csrf:
         payload["conreqcsr"] = csrf
         payload["zccpn"] = csrf
     if args.get("note"):
-        payload["notes"] = str(args["note"])
+        note_key = "desc_in" if action == "checkin" else "desc_out"
+        payload[note_key] = str(args["note"])
 
-    code, final_url, body = _post_attendance(opener, payload)
+    code, final_url, body = _post_attendance(opener, payload, query_mode=mode)
     logged_out = "accounts.zoho." in final_url.lower() or code in (401, 403)
     return {
         "ok": not logged_out and code < 400,
