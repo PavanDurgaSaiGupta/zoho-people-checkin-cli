@@ -205,7 +205,6 @@ def _tool_attendance(action: str, args: dict[str, Any]) -> dict[str, Any]:
     lng = args.get("longitude") or DEFAULT_LNG
     mode = "punchIn" if action == "checkin" else "punchOut"
     payload: dict[str, Any] = {
-        "mode": mode,
         "latitude": str(lat),
         "longitude": str(lng),
         "accuracy": "20",
