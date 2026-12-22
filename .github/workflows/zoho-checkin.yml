@@ -58,7 +58,7 @@ jobs:
           ZOHO_LNG: ${{ secrets.ZOHO_LNG }}
           ZOHO_URL: ${{ secrets.ZOHO_URL }}
         run: |
-          URL="${ZOHO_URL:-https://people.zoho.in}"
+          URL="${ZOHO_URL:-https://people.zoho.com/appstrail/zp#home/dashboard}"
           ACTION="${{ steps.pick.outputs.action }}"
           NOTE="${{ github.event.inputs.note }}"
           if [ -n "$NOTE" ] && [ "$ACTION" != "status" ]; then
