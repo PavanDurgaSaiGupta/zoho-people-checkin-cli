@@ -12,7 +12,7 @@ from typing import Any
 
 from playwright.sync_api import BrowserContext, Page, TimeoutError as PwTimeoutError, sync_playwright
 
-DEFAULT_URL = "https://people.zoho.in"
+DEFAULT_URL = "https://people.zoho.com/appstrail/zp#home/dashboard"
 DEFAULT_LAT = 12.910987622129621
 DEFAULT_LNG = 77.63083750465277
 DATA_DIR = Path(os.environ.get("ZOHO_CHECKIN_DATA_DIR", Path.home() / ".zoho-checkin"))
@@ -92,7 +92,12 @@ def clear_location() -> dict[str, Any]:
 
 def _is_login_url(url: str) -> bool:
     u = url.lower()
-    return "accounts.zoho." in u or "/signin" in u or "servicelogin" in u
+    return (
+        "accounts.zoho." in u
+        or "www.zoho.com" in u
+        or "/signin" in u
+        or "servicelogin" in u
+    )
 
 
 def _has_session() -> bool:
@@ -121,12 +126,59 @@ def export_storage_state() -> dict[str, Any]:
     }
 
 
+def import_cookie_header(cookie_header: str, domain: str = ".zoho.com") -> dict[str, Any]:
+    """Build storage_state.json from a raw Cookie header copied from an open browser."""
+    _ensure_dirs()
+    cookies: list[dict[str, Any]] = []
+    for part in cookie_header.split(";"):
+        part = part.strip()
+        if "=" not in part:
+            continue
+        name, val = part.split("=", 1)
+        cookies.append(
+            {
+                "name": name.strip(),
+                "value": val.strip(),
+                "domain": domain,
+                "path": "/",
+                "httpOnly": False,
+                "secure": True,
+                "sameSite": "Lax",
+            }
+        )
+    if not cookies:
+        return {"ok": False, "error": "No valid cookies found in header."}
+    state_obj = {"cookies": cookies, "origins": []}
+    raw = json.dumps(state_obj).encode("utf-8")
+    STORAGE_STATE_FILE.write_bytes(raw)
+    _save_meta({"base_url": DEFAULT_URL, "last_login_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "source": "cookie_header"})
+    return {
+        "ok": True,
+        "cookie_count": len(cookies),
+        "storage_state_file": str(STORAGE_STATE_FILE),
+        "storage_state_b64": base64.b64encode(raw).decode("ascii"),
+    }
+
+
+def _find_vivaldi() -> str | None:
+    candidates = [
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Vivaldi" / "Application" / "vivaldi.exe",
+        Path("C:/Program Files/Vivaldi/Application/vivaldi.exe"),
+        Path("C:/Program Files (x86)/Vivaldi/Application/vivaldi.exe"),
+    ]
+    for c in candidates:
+        if c.exists():
+            return str(c)
+    return shutil.which("vivaldi")
+
+
 def _open_context(
     playwright: Any,
     headless: bool,
     lat: float | None = None,
     lng: float | None = None,
     accuracy: float = 20.0,
+    browser_name: str | None = None,
 ) -> BrowserContext:
     _ensure_dirs()
     saved = get_location()
@@ -158,6 +210,10 @@ def _open_context(
         "viewport": {"width": 1366, "height": 840},
         "args": ["--disable-blink-features=AutomationControlled"],
     }
+    if browser_name == "vivaldi":
+        vivaldi_exe = _find_vivaldi()
+        if vivaldi_exe:
+            kwargs["executable_path"] = vivaldi_exe
     if use_lat is not None and use_lng is not None:
         kwargs["permissions"] = ["geolocation"]
         kwargs["geolocation"] = {
@@ -232,21 +288,26 @@ def _detect_attendance_state(page: Page) -> dict[str, Any]:
     }
 
 
-def auth_login(base_url: str = DEFAULT_URL, timeout_seconds: int = 300) -> dict[str, Any]:
+def auth_login(
+    base_url: str = DEFAULT_URL,
+    timeout_seconds: int = 300,
+    browser_name: str | None = None,
+) -> dict[str, Any]:
     """Open a visible browser so the user can log in normally (no API token)."""
     _ensure_dirs()
     with sync_playwright() as p:
-        ctx = _open_context(p, headless=False)
+        ctx = _open_context(p, headless=False, browser_name=browser_name)
         try:
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
             page.goto(base_url, wait_until="domcontentloaded", timeout=60000)
 
             deadline = time.monotonic() + timeout_seconds
             while time.monotonic() < deadline:
-                if not _is_login_url(page.url) and "zoho" in page.url.lower():
-                    page.wait_for_timeout(2500)
+                cur = page.url.lower()
+                if not _is_login_url(cur) and ("people.zoho." in cur):
+                    page.wait_for_timeout(3000)
                     state = _detect_attendance_state(page)
-                    if state.get("authenticated"):
+                    if state.get("authenticated") and state.get("state") in ("checked_in", "checked_out"):
                         _save_meta(
                             {
                                 "base_url": base_url,

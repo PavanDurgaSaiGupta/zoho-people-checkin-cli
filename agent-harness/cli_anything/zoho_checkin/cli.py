@@ -41,10 +41,11 @@ def auth() -> None:
 @auth.command("login")
 @click.option("--url", default=browser.DEFAULT_URL, show_default=True, help="Zoho People URL.")
 @click.option("--timeout", default=300, show_default=True, type=int, help="Login timeout in seconds.")
+@click.option("--browser", "browser_name", default=None, help="Browser to open (e.g. vivaldi).")
 @click.pass_context
-def auth_login_cmd(ctx: click.Context, url: str, timeout: int) -> None:
+def auth_login_cmd(ctx: click.Context, url: str, timeout: int, browser_name: str | None) -> None:
     """Open a browser window to log into Zoho normally."""
-    res = browser.auth_login(base_url=url, timeout_seconds=timeout)
+    res = browser.auth_login(base_url=url, timeout_seconds=timeout, browser_name=browser_name)
     _emit(res, ctx.obj["json"])
     if not res.get("ok"):
         sys.exit(1)
@@ -69,6 +70,18 @@ def auth_logout_cmd(ctx: click.Context) -> None:
 def auth_export_state_cmd(ctx: click.Context) -> None:
     """Export browser session as base64 (for GitHub Actions / Docker cloud deploy)."""
     res = browser.export_storage_state()
+    _emit(res, ctx.obj["json"])
+    if not res.get("ok"):
+        sys.exit(1)
+
+
+@auth.command("import-cookie")
+@click.option("--cookie", required=True, help="Raw Cookie header string from browser DevTools.")
+@click.option("--domain", default=".zoho.com", show_default=True, help="Cookie domain.")
+@click.pass_context
+def auth_import_cookie_cmd(ctx: click.Context, cookie: str, domain: str) -> None:
+    """Import session from a Cookie header copied from your already-open browser."""
+    res = browser.import_cookie_header(cookie, domain=domain)
     _emit(res, ctx.obj["json"])
     if not res.get("ok"):
         sys.exit(1)

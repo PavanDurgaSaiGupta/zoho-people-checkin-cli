@@ -15,7 +15,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler
 from typing import Any
 
-DEFAULT_ZOHO_URL = os.environ.get("ZOHO_URL", "https://people.zoho.in").rstrip("/")
+DEFAULT_ZOHO_URL = os.environ.get("ZOHO_URL", "https://people.zoho.com/appstrail/zp").rstrip("/")
 DEFAULT_LAT = os.environ.get("ZOHO_LAT", "12.910987622129621")
 DEFAULT_LNG = os.environ.get("ZOHO_LNG", "77.63083750465277")
 PROTOCOL_VERSION = "2025-03-26"
@@ -126,7 +126,7 @@ def _tool_status() -> dict[str, Any]:
     if err:
         return {"ok": False, "authenticated": False, "error": err}
     cookie_str, _ = _cookie_header(cookies)
-    status_code, final_url, body = _http_request(f"{DEFAULT_ZOHO_URL}/people/AttendanceAction.zp?mode=getStatus", cookie_str)
+    status_code, final_url, body = _http_request(f"{DEFAULT_ZOHO_URL}/AttendanceAction.zp?mode=getStatus", cookie_str)
     logged_out = "accounts.zoho." in final_url.lower() or status_code in (401, 403)
     return {
         "ok": not logged_out and status_code < 400,
@@ -158,7 +158,7 @@ def _tool_attendance(action: str, args: dict[str, Any]) -> dict[str, Any]:
         payload["notes"] = str(args["note"])
 
     status_code, final_url, body = _http_request(
-        f"{DEFAULT_ZOHO_URL}/people/AttendanceAction.zp",
+        f"{DEFAULT_ZOHO_URL}/AttendanceAction.zp",
         cookie_str,
         method="POST",
         form_data=payload,
