@@ -17,29 +17,11 @@ on:
           - status
           - checkin
           - checkout
-      note:
-        description: "Optional note"
-        required: false
-        default: ""
-        type: string
 
 jobs:
   zoho-attendance:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install package and Playwright Chromium
-        run: |
-          pip install -e ./agent-harness
-          playwright install chromium --with-deps
-
       - name: Determine action
         id: pick
         run: |
@@ -51,18 +33,16 @@ jobs:
             echo "action=checkout" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Run Zoho Check-In / Check-Out
+      - name: Call Vercel Mumbai (bom1) MCP
         env:
-          ZOHO_STORAGE_STATE_B64: ${{ secrets.ZOHO_STORAGE_STATE_B64 }}
-          ZOHO_LAT: ${{ secrets.ZOHO_LAT }}
-          ZOHO_LNG: ${{ secrets.ZOHO_LNG }}
-          ZOHO_URL: ${{ secrets.ZOHO_URL }}
+          MCP_URL: ${{ secrets.ZOHO_VERCEL_MCP_URL }}
         run: |
-          URL="${ZOHO_URL:-https://people.zoho.com/appstrail/zp#home/dashboard}"
+          BASE="${MCP_URL:-https://zoho-crm-checkin.vercel.app/api/mcp}"
           ACTION="${{ steps.pick.outputs.action }}"
-          NOTE="${{ github.event.inputs.note }}"
-          if [ -n "$NOTE" ] && [ "$ACTION" != "status" ]; then
-            python -m cli_anything.zoho_checkin --json "$ACTION" --url "$URL" --note "$NOTE"
+          if [ "$ACTION" = "status" ]; then
+            curl -fsS -X POST "$BASE" \
+              -H "Content-Type: application/json" \
+              -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"zoho_status","arguments":{}}}'
           else
-            python -m cli_anything.zoho_checkin --json "$ACTION" --url "$URL"
+            curl -fsS "${BASE}?cron=${ACTION}"
           fi
