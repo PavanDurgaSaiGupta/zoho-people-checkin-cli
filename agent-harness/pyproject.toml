@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cli-anything-zoho-checkin"
+version = "0.1.0"
+description = "CLI-Anything & MCP harness for Zoho People Check-In / Check-Out using normal browser login (no API token)."
+requires-python = ">=3.10"
+dependencies = [
+    "click>=8.1",
+    "playwright>=1.45",
+    "mcp>=2.0",
+]
+
+[project.scripts]
+zoho-checkin = "cli_anything.zoho_checkin.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["cli_anything*"]
