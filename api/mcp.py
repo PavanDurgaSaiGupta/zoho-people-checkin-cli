@@ -15,7 +15,9 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler
 from typing import Any
 
-DEFAULT_ZOHO_URL = os.environ.get("ZOHO_URL", "https://people.zoho.com/appstrail/zp").rstrip("/")
+DEFAULT_ZOHO_URL = os.environ.get("ZOHO_URL", "https://people.zoho.com/appstrail").rstrip("/")
+if DEFAULT_ZOHO_URL.endswith("/zp"):
+    DEFAULT_ZOHO_URL = DEFAULT_ZOHO_URL[:-3]
 DEFAULT_LAT = os.environ.get("ZOHO_LAT", "12.910987622129621")
 DEFAULT_LNG = os.environ.get("ZOHO_LNG", "77.63083750465277")
 PROTOCOL_VERSION = "2025-03-26"
