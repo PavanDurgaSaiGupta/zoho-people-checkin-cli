@@ -1,0 +1,271 @@
+"""Lightweight Vercel Serverless MCP Server for Zoho People Check-In / Check-Out.
+
+Uses pure Python stdlib (no Chromium/Playwright) so it fits well within Vercel's
+Free Plan serverless limits and responds in < 1 second.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import urllib.error
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler
+from typing import Any
+
+DEFAULT_ZOHO_URL = os.environ.get("ZOHO_URL", "https://people.zoho.in").rstrip("/")
+PROTOCOL_VERSION = "2025-03-26"
+
+TOOLS = [
+    {
+        "name": "zoho_auth_status",
+        "description": "Check whether Zoho browser cookies (ZOHO_STORAGE_STATE_B64) and GPS coordinates are configured.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "zoho_status",
+        "description": "Check live Zoho People session and attendance status using saved browser cookies.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "zoho_checkin",
+        "description": "Perform Zoho People Check-In using saved browser cookies and spoofed GPS coordinates.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "latitude": {"type": "number", "description": "Optional latitude override"},
+                "longitude": {"type": "number", "description": "Optional longitude override"},
+                "note": {"type": "string", "description": "Optional check-in note"},
+            },
+        },
+    },
+    {
+        "name": "zoho_checkout",
+        "description": "Perform Zoho People Check-Out using saved browser cookies and spoofed GPS coordinates.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "latitude": {"type": "number", "description": "Optional latitude override"},
+                "longitude": {"type": "number", "description": "Optional longitude override"},
+                "note": {"type": "string", "description": "Optional check-out note"},
+            },
+        },
+    },
+]
+
+
+def _load_cookies() -> tuple[list[dict[str, Any]], str | None]:
+    b64 = os.environ.get("ZOHO_STORAGE_STATE_B64", "").strip()
+    if not b64:
+        return [], "ZOHO_STORAGE_STATE_B64 environment variable is not set."
+    try:
+        raw = base64.b64decode(b64).decode("utf-8")
+        data = json.loads(raw)
+        cookies = data.get("cookies", [])
+        return cookies, None
+    except Exception as exc:
+        return [], f"Invalid ZOHO_STORAGE_STATE_B64: {exc}"
+
+
+def _cookie_header(cookies: list[dict[str, Any]]) -> tuple[str, str]:
+    pairs = []
+    csrf = ""
+    for c in cookies:
+        domain = str(c.get("domain", ""))
+        if "zoho" in domain:
+            name = c.get("name", "")
+            val = c.get("value", "")
+            pairs.append(f"{name}={val}")
+            if name in ("CT_CSRF_TOKEN", "zccpn", "iamcsr"):
+                csrf = val
+    return "; ".join(pairs), csrf
+
+
+def _http_request(
+    url: str,
+    cookie_str: str,
+    method: str = "GET",
+    form_data: dict[str, Any] | None = None,
+) -> tuple[int, str, str]:
+    headers = {
+        "Cookie": cookie_str,
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Referer": f"{DEFAULT_ZOHO_URL}/",
+        "Origin": DEFAULT_ZOHO_URL,
+    }
+    data_bytes = None
+    if form_data is not None:
+        data_bytes = urllib.parse.urlencode(form_data).encode("utf-8")
+        headers["Content-Type"] = "application/x-www-form-urlencoded; charset=UTF-8"
+    req = urllib.request.Request(url, data=data_bytes, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return resp.status, resp.geturl(), resp.read().decode("utf-8", errors="ignore")
+    except urllib.error.HTTPError as err:
+        return err.code, str(err.geturl()), err.read().decode("utf-8", errors="ignore")
+
+
+def _tool_auth_status() -> dict[str, Any]:
+    cookies, err = _load_cookies()
+    return {
+        "ok": err is None and len(cookies) > 0,
+        "zoho_url": DEFAULT_ZOHO_URL,
+        "cookie_count": len(cookies),
+        "latitude": os.environ.get("ZOHO_LAT"),
+        "longitude": os.environ.get("ZOHO_LNG"),
+        "error": err,
+    }
+
+
+def _tool_status() -> dict[str, Any]:
+    cookies, err = _load_cookies()
+    if err:
+        return {"ok": False, "authenticated": False, "error": err}
+    cookie_str, _ = _cookie_header(cookies)
+    status_code, final_url, body = _http_request(f"{DEFAULT_ZOHO_URL}/people/AttendanceAction.zp?mode=getStatus", cookie_str)
+    logged_out = "accounts.zoho." in final_url.lower() or status_code in (401, 403)
+    return {
+        "ok": not logged_out and status_code < 400,
+        "authenticated": not logged_out,
+        "http_status": status_code,
+        "url": final_url,
+        "preview": body[:400],
+    }
+
+
+def _tool_attendance(action: str, args: dict[str, Any]) -> dict[str, Any]:
+    cookies, err = _load_cookies()
+    if err:
+        return {"ok": False, "authenticated": False, "error": err}
+    cookie_str, csrf = _cookie_header(cookies)
+    lat = args.get("latitude") or os.environ.get("ZOHO_LAT")
+    lng = args.get("longitude") or os.environ.get("ZOHO_LNG")
+
+    payload: dict[str, Any] = {
+        "mode": "checkIn" if action == "checkin" else "checkOut",
+        "isFromWeb": "true",
+    }
+    if csrf:
+        payload["zccpn"] = csrf
+    if lat is not None and lng is not None:
+        payload["latitude"] = str(lat)
+        payload["longitude"] = str(lng)
+    if args.get("note"):
+        payload["notes"] = str(args["note"])
+
+    status_code, final_url, body = _http_request(
+        f"{DEFAULT_ZOHO_URL}/people/AttendanceAction.zp",
+        cookie_str,
+        method="POST",
+        form_data=payload,
+    )
+    logged_out = "accounts.zoho." in final_url.lower() or status_code in (401, 403)
+    return {
+        "ok": not logged_out and status_code < 400,
+        "action": action,
+        "authenticated": not logged_out,
+        "http_status": status_code,
+        "latitude": lat,
+        "longitude": lng,
+        "response_preview": body[:500],
+    }
+
+
+def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
+    if name == "zoho_auth_status":
+        return _tool_auth_status()
+    if name == "zoho_status":
+        return _tool_status()
+    if name == "zoho_checkin":
+        return _tool_attendance("checkin", args)
+    if name == "zoho_checkout":
+        return _tool_attendance("checkout", args)
+    return {"ok": False, "error": f"Unknown tool: {name}"}
+
+
+class handler(BaseHTTPRequestHandler):
+    def _send_json(self, code: int, payload: Any) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, Mcp-Session-Id")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_OPTIONS(self) -> None:
+        self._send_json(204, {})
+
+    def do_GET(self) -> None:
+        self._send_json(
+            200,
+            {
+                "name": "zoho-checkin-mcp",
+                "status": "ok",
+                "protocolVersion": PROTOCOL_VERSION,
+                "auth": _tool_auth_status(),
+            },
+        )
+
+    def do_POST(self) -> None:
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
+        try:
+            req = json.loads(raw)
+        except Exception:
+            self._send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
+            return
+
+        req_id = req.get("id")
+        method = req.get("method", "")
+        params = req.get("params") or {}
+
+        if method == "initialize":
+            self._send_json(
+                200,
+                {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "protocolVersion": PROTOCOL_VERSION,
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "zoho-checkin", "version": "0.1.0"},
+                    },
+                },
+            )
+            return
+
+        if method == "notifications/initialized":
+            self.send_response(202)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            return
+
+        if method == "tools/list":
+            self._send_json(200, {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}})
+            return
+
+        if method == "tools/call":
+            tool_name = params.get("name", "")
+            tool_args = params.get("arguments") or {}
+            res = _dispatch_tool(tool_name, tool_args)
+            self._send_json(
+                200,
+                {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "content": [{"type": "text", "text": json.dumps(res, indent=2)}],
+                        "isError": not bool(res.get("ok", False)),
+                    },
+                },
+            )
+            return
+
+        self._send_json(
+            200,
+            {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}},
+        )

@@ -7,3 +7,4 @@ session_meta.json
 config.json
 dist/
 build/
+.vercel/
