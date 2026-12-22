@@ -202,11 +202,20 @@ class handler(BaseHTTPRequestHandler):
         self._send_json(204, {})
 
     def do_GET(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        qs = urllib.parse.parse_qs(parsed.query)
+        cron_action = (qs.get("cron") or [""])[0]
+        if cron_action in ("checkin", "checkout"):
+            res = _tool_attendance(cron_action, {})
+            self._send_json(200 if res.get("ok") else 500, res)
+            return
+
         self._send_json(
             200,
             {
                 "name": "zoho-checkin-mcp",
                 "status": "ok",
+                "region": os.environ.get("VERCEL_REGION", "local"),
                 "protocolVersion": PROTOCOL_VERSION,
                 "auth": _tool_auth_status(),
             },

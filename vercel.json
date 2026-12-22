@@ -1,6 +1,17 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["bom1"],
   "rewrites": [
     { "source": "/mcp", "destination": "/api/mcp" }
+  ],
+  "crons": [
+    {
+      "path": "/api/mcp?cron=checkin",
+      "schedule": "0 4 * * 1-5"
+    },
+    {
+      "path": "/api/mcp?cron=checkout",
+      "schedule": "0 13 * * 1-5"
+    }
   ]
 }
