@@ -3,142 +3,164 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Zoho People Check-In MCP</title>
-  <style>
-    :root {
-      --bg: #0b0f17;
-      --card: #121826;
-      --border: #1f2937;
-      --text: #f3f4f6;
-      --muted: #9ca3af;
-      --accent: #3b82f6;
-      --ok: #10b981;
-      --warn: #f59e0b;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: Inter, system-ui, -apple-system, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.5;
-      padding: 32px 16px;
-    }
-    .wrap { max-width: 780px; margin: 0 auto; }
-    h1 { font-size: 1.75rem; margin: 0 0 8px; }
-    p.sub { color: var(--muted); margin: 0 0 24px; }
-    .card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 20px;
-      margin-bottom: 16px;
-    }
-    .card h2 { font-size: 1.05rem; margin: 0 0 12px; }
-    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-    code, pre {
-      background: #090d14;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 8px 12px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 0.88rem;
-      color: #e5e7eb;
-    }
-    pre { overflow-x: auto; padding: 12px; margin: 8px 0 0; }
-    button {
-      background: var(--accent);
-      color: #fff;
-      border: none;
-      border-radius: 8px;
-      padding: 9px 14px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    button:hover { opacity: 0.92; }
-    .badge {
-      display: inline-block;
-      padding: 3px 10px;
-      border-radius: 999px;
-      font-size: 0.8rem;
-      font-weight: 600;
-    }
-    .badge.ok { background: rgba(16, 185, 129, 0.15); color: var(--ok); }
-    .badge.warn { background: rgba(245, 158, 11, 0.15); color: var(--warn); }
-    ol { padding-left: 20px; margin: 8px 0 0; color: var(--muted); }
-    li { margin-bottom: 6px; }
-  </style>
+  <title>Zoho People Check-In — Cloud &amp; CLI Automation</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <div class="wrap">
-    <h1>Zoho People Check-In MCP</h1>
-    <p class="sub">Serverless MCP Connector for ChatGPT, Claude, Gemini &amp; Muse — Normal Login + GPS Spoofing</p>
+  <div class="canopy-bg" aria-hidden="true"></div>
 
-    <div class="card">
-      <h2>1. MCP Server URL</h2>
-      <div class="row">
-        <code id="mcpUrl">Loading...</code>
-        <button onclick="copyUrl()">Copy MCP URL</button>
-        <button onclick="checkHealth()">Test Connection</button>
-        <span id="statusBadge" class="badge warn">Checking...</span>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <span class="leaf-mark" aria-hidden="true">🌿</span>
+        <span>Zoho Check-In</span>
       </div>
-      <pre id="healthOut">Waiting for check...</pre>
+      <nav class="nav-links">
+        <a href="#setup">Setup Guide</a>
+        <a href="#gps">GPS &amp; MCP</a>
+        <a href="#schedule">Schedule</a>
+        <a href="https://github.com/PavanDurgaSaiGupta/zoho-people-checkin-cli" target="_blank" rel="noopener">GitHub</a>
+      </nav>
     </div>
+  </header>
 
-    <div class="card">
-      <h2>2. Connect Zoho People (Normal Login, No API Token)</h2>
-      <ol>
-        <li>On your PC once: <code>python -m cli_anything.zoho_checkin auth login</code></li>
-        <li>Export session: <code>python -m cli_anything.zoho_checkin --json auth export-state</code></li>
-        <li>In Vercel Project → <strong>Settings → Environment Variables</strong>, add:
-          <code>ZOHO_STORAGE_STATE_B64</code>, <code>ZOHO_LAT</code>, and <code>ZOHO_LNG</code>, then Redeploy.
-        </li>
-      </ol>
+  <main class="container">
+    <section class="hero">
+      <div class="hero-pill">
+        <span id="statusDot" class="dot warn"></span>
+        <span id="statusText">Checking Vercel MCP...</span>
+      </div>
+      <h1>Automate Zoho People Check-In &amp; Check-Out</h1>
+      <p class="hero-sub">
+        Normal browser login (no API tokens), GPS location spoofing, serverless Vercel Mumbai (<code>bom1</code>) MCP,
+        and Monday–Friday GitHub Actions scheduling — easy for anyone to fork and run.
+      </p>
+      <div class="hero-actions">
+        <button class="btn primary" id="copyMcpBtn">Copy Live MCP URL</button>
+        <button class="btn secondary" id="testConnBtn">Test Connection</button>
+        <a class="btn ghost" href="https://github.com/PavanDurgaSaiGupta/zoho-people-checkin-cli" target="_blank" rel="noopener">Fork on GitHub →</a>
+      </div>
+
+      <div class="endpoint-bar">
+        <span class="label">MCP Endpoint</span>
+        <code id="mcpUrl">Loading...</code>
+        <span class="region-tag" id="regionTag">region: —</span>
+      </div>
+    </section>
+
+    <section id="setup" class="section">
+      <div class="section-head">
+        <h2>4-Step Setup for Anyone</h2>
+        <p>Takes ~2 minutes once. After setup, it runs automatically even when your laptop is off.</p>
+      </div>
+
+      <div class="steps-grid">
+        <article class="card step-card">
+          <div class="step-num">01</div>
+          <h3>Fork &amp; Install CLI</h3>
+          <p>Fork the repo on GitHub, then install the CLI once on your PC:</p>
+          <div class="code-wrap">
+            <pre><code>pip install "git+https://github.com/PavanDurgaSaiGupta/zoho-people-checkin-cli.git#subdirectory=agent-harness"
+playwright install chromium</code></pre>
+            <button class="copy-mini" data-copy='pip install "git+https://github.com/PavanDurgaSaiGupta/zoho-people-checkin-cli.git#subdirectory=agent-harness" && playwright install chromium'>Copy</button>
+          </div>
+        </article>
+
+        <article class="card step-card">
+          <div class="step-num">02</div>
+          <h3>Normal Browser Login</h3>
+          <p>Sign into your Zoho People org URL (supports password, OTP &amp; OneAuth 2FA):</p>
+          <div class="code-wrap">
+            <pre><code>python -m cli_anything.zoho_checkin --json auth login --url "https://people.zoho.com/YOUR_ORG/zp#home/dashboard"</code></pre>
+            <button class="copy-mini" data-copy='python -m cli_anything.zoho_checkin --json auth login --url "https://people.zoho.com/YOUR_ORG/zp#home/dashboard"'>Copy</button>
+          </div>
+        </article>
+
+        <article class="card step-card">
+          <div class="step-num">03</div>
+          <h3>Export Session</h3>
+          <p>Export your browser cookies + storage as base64 (never commit this to Git):</p>
+          <div class="code-wrap">
+            <pre><code>python -m cli_anything.zoho_checkin --json auth export-state</code></pre>
+            <button class="copy-mini" data-copy="python -m cli_anything.zoho_checkin --json auth export-state">Copy</button>
+          </div>
+        </article>
+
+        <article class="card step-card">
+          <div class="step-num">04</div>
+          <h3>Deploy to Vercel (<code>bom1</code>)</h3>
+          <p>Deploy your fork to Vercel Free Plan (Mumbai region) and add these Environment Variables:</p>
+          <ul class="env-list">
+            <li><code>ZOHO_STORAGE_STATE_B64</code> — your exported session</li>
+            <li><code>ZOHO_URL</code> — e.g. <code>https://people.zoho.com/YOUR_ORG</code></li>
+            <li><code>ZOHO_LAT</code> &amp; <code>ZOHO_LNG</code> — your office coordinates</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <section id="gps" class="section two-col">
+      <div class="card">
+        <h2>GPS Coordinate Builder</h2>
+        <p class="muted">Set your office coordinates for <strong>Office In</strong> check-ins, or use your browser's current location.</p>
+        <div class="form-grid">
+          <label>
+            <span>Latitude</span>
+            <input type="text" id="latInput" value="12.910987622129621" />
+          </label>
+          <label>
+            <span>Longitude</span>
+            <input type="text" id="lngInput" value="77.63083750465277" />
+          </label>
+        </div>
+        <div class="row-actions">
+          <button class="btn secondary" id="useMyLocBtn">Use My Current GPS</button>
+          <button class="btn ghost" id="copyCliLocBtn">Copy CLI Command</button>
+        </div>
+        <pre class="cmd-preview"><code id="cliLocCmd"></code></pre>
+      </div>
+
+      <div class="card">
+        <h2>Connect to ChatGPT / Claude / Gemini</h2>
+        <p class="muted">Paste your Vercel MCP endpoint into any AI client's connector settings:</p>
+        <div class="tabs" role="tablist">
+          <button class="tab active" data-tab="mcp">MCP JSON</button>
+          <button class="tab" data-tab="health">Live Health</button>
+        </div>
+        <pre class="panel-code"><code id="tabOutput">Loading...</code></pre>
+      </div>
+    </section>
+
+    <section id="schedule" class="section">
+      <div class="card schedule-card">
+        <div>
+          <h2>Automated Weekday Schedule</h2>
+          <p class="muted">GitHub Actions triggers your Vercel Mumbai (<code>bom1</code>) endpoint automatically — zero laptop uptime needed.</p>
+        </div>
+        <div class="schedule-pills">
+          <div class="sched-item">
+            <span class="sched-time">09:30 AM IST</span>
+            <span class="sched-desc">Mon–Fri · Auto Check-In (<code>?cron=checkin</code>)</span>
+          </div>
+          <div class="sched-item">
+            <span class="sched-time">06:30 PM IST</span>
+            <span class="sched-desc">Mon–Fri · Auto Check-Out (<code>?cron=checkout</code>)</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>Open-source · Built for Appstrail &amp; Zoho People</span>
+      <span>Never share <code>ZOHO_STORAGE_STATE_B64</code> publicly</span>
     </div>
+  </footer>
 
-    <div class="card">
-      <h2>3. Connect to ChatGPT / Claude / Gemini</h2>
-      <p style="color: var(--muted); margin: 0 0 8px;">Paste your MCP URL into <strong>ChatGPT → Settings → Connectors</strong> or <strong>Claude → Connectors</strong>:</p>
-      <pre id="mcpSnippet"></pre>
-    </div>
-  </div>
-
-  <script>
-    const url = `${window.location.origin}/api/mcp`;
-    document.getElementById("mcpUrl").textContent = url;
-    document.getElementById("mcpSnippet").textContent = JSON.stringify({
-      mcpServers: {
-        "zoho-checkin": {
-          url
-        }
-      }
-    }, null, 2);
-
-    function copyUrl() {
-      navigator.clipboard.writeText(url);
-    }
-
-    async function checkHealth() {
-      const badge = document.getElementById("statusBadge");
-      const out = document.getElementById("healthOut");
-      try {
-        const res = await fetch(url);
-        const data = await res.json();
-        out.textContent = JSON.stringify(data, null, 2);
-        if (data.auth && data.auth.ok) {
-          badge.className = "badge ok";
-          badge.textContent = "Connected";
-        } else {
-          badge.className = "badge warn";
-          badge.textContent = "Needs Session Env";
-        }
-      } catch (e) {
-        badge.className = "badge warn";
-        badge.textContent = "Error";
-        out.textContent = String(e);
-      }
-    }
-    checkHealth();
-  </script>
+  <script src="/app.js"></script>
 </body>
 </html>
