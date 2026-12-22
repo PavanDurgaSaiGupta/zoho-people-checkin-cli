@@ -16,6 +16,8 @@ from http.server import BaseHTTPRequestHandler
 from typing import Any
 
 DEFAULT_ZOHO_URL = os.environ.get("ZOHO_URL", "https://people.zoho.in").rstrip("/")
+DEFAULT_LAT = os.environ.get("ZOHO_LAT", "12.910987622129621")
+DEFAULT_LNG = os.environ.get("ZOHO_LNG", "77.63083750465277")
 PROTOCOL_VERSION = "2025-03-26"
 
 TOOLS = [
@@ -113,8 +115,8 @@ def _tool_auth_status() -> dict[str, Any]:
         "ok": err is None and len(cookies) > 0,
         "zoho_url": DEFAULT_ZOHO_URL,
         "cookie_count": len(cookies),
-        "latitude": os.environ.get("ZOHO_LAT"),
-        "longitude": os.environ.get("ZOHO_LNG"),
+        "latitude": DEFAULT_LAT,
+        "longitude": DEFAULT_LNG,
         "error": err,
     }
 
@@ -140,8 +142,8 @@ def _tool_attendance(action: str, args: dict[str, Any]) -> dict[str, Any]:
     if err:
         return {"ok": False, "authenticated": False, "error": err}
     cookie_str, csrf = _cookie_header(cookies)
-    lat = args.get("latitude") or os.environ.get("ZOHO_LAT")
-    lng = args.get("longitude") or os.environ.get("ZOHO_LNG")
+    lat = args.get("latitude") or DEFAULT_LAT
+    lng = args.get("longitude") or DEFAULT_LNG
 
     payload: dict[str, Any] = {
         "mode": "checkIn" if action == "checkin" else "checkOut",

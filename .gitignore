@@ -8,3 +8,5 @@ config.json
 dist/
 build/
 .vercel/
+
+.vercel

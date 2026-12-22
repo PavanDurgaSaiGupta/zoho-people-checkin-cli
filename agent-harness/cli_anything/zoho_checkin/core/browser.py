@@ -13,6 +13,8 @@ from typing import Any
 from playwright.sync_api import BrowserContext, Page, TimeoutError as PwTimeoutError, sync_playwright
 
 DEFAULT_URL = "https://people.zoho.in"
+DEFAULT_LAT = 12.910987622129621
+DEFAULT_LNG = 77.63083750465277
 DATA_DIR = Path(os.environ.get("ZOHO_CHECKIN_DATA_DIR", Path.home() / ".zoho-checkin"))
 PROFILE_DIR = DATA_DIR / "browser-profile"
 STATE_FILE = DATA_DIR / "session_meta.json"
@@ -128,8 +130,8 @@ def _open_context(
 ) -> BrowserContext:
     _ensure_dirs()
     saved = get_location()
-    use_lat = lat if lat is not None else saved.get("latitude") or os.environ.get("ZOHO_LAT")
-    use_lng = lng if lng is not None else saved.get("longitude") or os.environ.get("ZOHO_LNG")
+    use_lat = lat if lat is not None else saved.get("latitude") or os.environ.get("ZOHO_LAT") or DEFAULT_LAT
+    use_lng = lng if lng is not None else saved.get("longitude") or os.environ.get("ZOHO_LNG") or DEFAULT_LNG
     use_acc = accuracy if (lat is not None and lng is not None) else saved.get("accuracy", 20.0)
 
     if STORAGE_STATE_FILE.exists() and not any(PROFILE_DIR.iterdir()):
