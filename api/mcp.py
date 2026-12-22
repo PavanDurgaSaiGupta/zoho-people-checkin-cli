@@ -1,12 +1,13 @@
 """Lightweight Vercel Serverless MCP Server for Zoho People Check-In / Check-Out.
 
 Uses pure Python stdlib (no Chromium/Playwright) so it fits well within Vercel's
-Free Plan serverless limits and responds in < 1 second.
+Free Plan serverless limits, runs in Mumbai (bom1), and responds in < 1 second.
 """
 
 from __future__ import annotations
 
 import base64
+import http.cookiejar
 import json
 import os
 import urllib.error
@@ -67,47 +68,80 @@ def _load_cookies() -> tuple[list[dict[str, Any]], str | None]:
     try:
         raw = base64.b64decode(b64).decode("utf-8")
         data = json.loads(raw)
-        cookies = data.get("cookies", [])
-        return cookies, None
+        return data.get("cookies", []), None
     except Exception as exc:
         return [], f"Invalid ZOHO_STORAGE_STATE_B64: {exc}"
 
 
-def _cookie_header(cookies: list[dict[str, Any]]) -> tuple[str, str]:
-    pairs = []
-    csrf = ""
+def _build_opener(cookies: list[dict[str, Any]]) -> tuple[urllib.request.OpenerDirector, http.cookiejar.CookieJar]:
+    cj = http.cookiejar.CookieJar()
     for c in cookies:
         domain = str(c.get("domain", ""))
-        if "zoho" in domain:
-            name = c.get("name", "")
-            val = c.get("value", "")
-            pairs.append(f"{name}={val}")
-            if name in ("CT_CSRF_TOKEN", "zccpn", "iamcsr"):
-                csrf = val
-    return "; ".join(pairs), csrf
+        if "zoho" not in domain:
+            continue
+        cj.set_cookie(
+            http.cookiejar.Cookie(
+                version=0,
+                name=str(c.get("name", "")),
+                value=str(c.get("value", "")),
+                port=None,
+                port_specified=False,
+                domain=domain,
+                domain_specified=True,
+                domain_initial_dot=domain.startswith("."),
+                path=str(c.get("path", "/")),
+                path_specified=True,
+                secure=bool(c.get("secure", True)),
+                expires=None,
+                discard=True,
+                comment=None,
+                comment_url=None,
+                rest={},
+            )
+        )
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+    opener.addheaders = [
+        (
+            "User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        )
+    ]
+    return opener, cj
 
 
-def _http_request(
-    url: str,
-    cookie_str: str,
-    method: str = "GET",
-    form_data: dict[str, Any] | None = None,
+def _bootstrap_csrf(opener: urllib.request.OpenerDirector, cj: http.cookiejar.CookieJar) -> tuple[bool, str, str]:
+    """Visit /zp to obtain fresh CSRF_TOKEN / CT_CSRF_TOKEN and confirm session."""
+    resp = opener.open(f"{DEFAULT_ZOHO_URL}/zp", timeout=20)
+    final_url = resp.geturl()
+    if "accounts.zoho." in final_url.lower():
+        return False, "", final_url
+    csrf = ""
+    for c in cj:
+        if c.name in ("CT_CSRF_TOKEN", "CSRF_TOKEN", "zccpn"):
+            csrf = c.value
+            break
+    return True, csrf, final_url
+
+
+def _post_attendance(
+    opener: urllib.request.OpenerDirector,
+    form_data: dict[str, Any],
 ) -> tuple[int, str, str]:
-    headers = {
-        "Cookie": cookie_str,
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        "Referer": f"{DEFAULT_ZOHO_URL}/zp",
-        "Origin": "https://people.zoho.com",
-        "X-Requested-With": "XMLHttpRequest",
-    }
-    data_bytes = None
-    if form_data is not None:
-        data_bytes = urllib.parse.urlencode(form_data).encode("utf-8")
-        headers["Content-Type"] = "application/x-www-form-urlencoded; charset=UTF-8"
-    req = urllib.request.Request(url, data=data_bytes, headers=headers, method=method)
+    encoded = urllib.parse.urlencode(form_data).encode("utf-8")
+    req = urllib.request.Request(
+        f"{DEFAULT_ZOHO_URL}/AttendanceAction.zp",
+        data=encoded,
+        headers={
+            "Referer": f"{DEFAULT_ZOHO_URL}/zp",
+            "Origin": "https://people.zoho.com",
+            "X-Requested-With": "XMLHttpRequest",
+            "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+        },
+        method="POST",
+    )
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            return resp.status, resp.geturl(), resp.read().decode("utf-8", errors="ignore")
+        resp = opener.open(req, timeout=20)
+        return resp.status, resp.geturl(), resp.read().decode("utf-8", errors="ignore")
     except urllib.error.HTTPError as err:
         return err.code, str(err.geturl()), err.read().decode("utf-8", errors="ignore")
 
@@ -128,59 +162,62 @@ def _tool_status() -> dict[str, Any]:
     cookies, err = _load_cookies()
     if err:
         return {"ok": False, "authenticated": False, "error": err}
-    cookie_str, csrf = _cookie_header(cookies)
-    payload = {"mode": "getStatus"}
+    opener, cj = _build_opener(cookies)
+    authed, csrf, url = _bootstrap_csrf(opener, cj)
+    if not authed:
+        return {"ok": False, "authenticated": False, "state": "logged_out", "url": url}
+
+    payload: dict[str, Any] = {"mode": "getStatus"}
     if csrf:
         payload["conreqcsr"] = csrf
         payload["zccpn"] = csrf
-    status_code, final_url, body = _http_request(
-        f"{DEFAULT_ZOHO_URL}/AttendanceAction.zp",
-        cookie_str,
-        method="POST",
-        form_data=payload,
-    )
-    logged_out = "accounts.zoho." in final_url.lower() or status_code in (401, 403)
-    return {
-        "ok": not logged_out and status_code < 400,
-        "authenticated": not logged_out,
-        "http_status": status_code,
-        "url": final_url,
-        "preview": body[:400],
-    }
+
+    code, final_url, body = _post_attendance(opener, payload)
+    try:
+        parsed = json.loads(body)
+        return {
+            "ok": code < 400,
+            "authenticated": True,
+            "state": parsed.get("leaveAttStatUnEncoded") or parsed.get("leaveAttStat"),
+            "allowed_to_checkin": parsed.get("allowedToCheckIn"),
+            "shift": parsed.get("shiftName"),
+            "gps_required": parsed.get("isWebCoOrdMandatory"),
+            "raw": parsed,
+        }
+    except Exception:
+        return {"ok": code < 400, "authenticated": True, "http_status": code, "url": final_url, "preview": body[:400]}
 
 
 def _tool_attendance(action: str, args: dict[str, Any]) -> dict[str, Any]:
     cookies, err = _load_cookies()
     if err:
         return {"ok": False, "authenticated": False, "error": err}
-    cookie_str, csrf = _cookie_header(cookies)
+    opener, cj = _build_opener(cookies)
+    authed, csrf, url = _bootstrap_csrf(opener, cj)
+    if not authed:
+        return {"ok": False, "authenticated": False, "state": "logged_out", "url": url}
+
     lat = args.get("latitude") or DEFAULT_LAT
     lng = args.get("longitude") or DEFAULT_LNG
-
     payload: dict[str, Any] = {
         "mode": "checkIn" if action == "checkin" else "checkOut",
         "isFromWeb": "true",
+        "latitude": str(lat),
+        "longitude": str(lng),
     }
     if csrf:
+        payload["conreqcsr"] = csrf
         payload["zccpn"] = csrf
-    if lat is not None and lng is not None:
-        payload["latitude"] = str(lat)
-        payload["longitude"] = str(lng)
     if args.get("note"):
         payload["notes"] = str(args["note"])
 
-    status_code, final_url, body = _http_request(
-        f"{DEFAULT_ZOHO_URL}/AttendanceAction.zp",
-        cookie_str,
-        method="POST",
-        form_data=payload,
-    )
-    logged_out = "accounts.zoho." in final_url.lower() or status_code in (401, 403)
+    code, final_url, body = _post_attendance(opener, payload)
+    logged_out = "accounts.zoho." in final_url.lower() or code in (401, 403)
     return {
-        "ok": not logged_out and status_code < 400,
+        "ok": not logged_out and code < 400,
         "action": action,
         "authenticated": not logged_out,
-        "http_status": status_code,
+        "http_status": code,
         "latitude": lat,
         "longitude": lng,
         "response_preview": body[:500],
