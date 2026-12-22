@@ -1,4 +1,7 @@
-const mcpUrl = `${window.location.origin}/api/mcp`;
+const DEFAULT_VERCEL_MCP = "https://zoho-crm-checkin.vercel.app/api/mcp";
+const mcpUrl = window.location.hostname.endsWith("github.io")
+  ? DEFAULT_VERCEL_MCP
+  : `${window.location.origin}/api/mcp`;
 const mcpUrlEl = document.getElementById("mcpUrl");
 const statusDot = document.getElementById("statusDot");
 const statusText = document.getElementById("statusText");
