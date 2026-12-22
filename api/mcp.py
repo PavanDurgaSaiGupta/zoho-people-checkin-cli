@@ -95,9 +95,10 @@ def _http_request(
 ) -> tuple[int, str, str]:
     headers = {
         "Cookie": cookie_str,
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-        "Referer": f"{DEFAULT_ZOHO_URL}/",
-        "Origin": DEFAULT_ZOHO_URL,
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Referer": f"{DEFAULT_ZOHO_URL}/zp",
+        "Origin": "https://people.zoho.com",
+        "X-Requested-With": "XMLHttpRequest",
     }
     data_bytes = None
     if form_data is not None:
@@ -127,8 +128,17 @@ def _tool_status() -> dict[str, Any]:
     cookies, err = _load_cookies()
     if err:
         return {"ok": False, "authenticated": False, "error": err}
-    cookie_str, _ = _cookie_header(cookies)
-    status_code, final_url, body = _http_request(f"{DEFAULT_ZOHO_URL}/AttendanceAction.zp?mode=getStatus", cookie_str)
+    cookie_str, csrf = _cookie_header(cookies)
+    payload = {"mode": "getStatus"}
+    if csrf:
+        payload["conreqcsr"] = csrf
+        payload["zccpn"] = csrf
+    status_code, final_url, body = _http_request(
+        f"{DEFAULT_ZOHO_URL}/AttendanceAction.zp",
+        cookie_str,
+        method="POST",
+        form_data=payload,
+    )
     logged_out = "accounts.zoho." in final_url.lower() or status_code in (401, 403)
     return {
         "ok": not logged_out and status_code < 400,
