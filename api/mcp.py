@@ -171,6 +171,23 @@ def _tool_status() -> dict[str, Any]:
     if not authed:
         return {"ok": False, "authenticated": False, "state": "logged_out", "url": url}
 
+    # Guard against double-punching if already in target state
+    status_payload: dict[str, Any] = {"mode": "getStatus"}
+    if csrf:
+        status_payload["conreqcsr"] = csrf
+        status_payload["zccpn"] = csrf
+    s_code, _, s_body = _post_attendance(opener, status_payload)
+    if s_code < 400:
+        try:
+            s_json = json.loads(s_body)
+            allowed_in = s_json.get("allowedToCheckIn")
+            if action == "checkin" and allowed_in is False:
+                return {"ok": True, "already_done": True, "action": "checkin", "state": s_json.get("leaveAttStatUnEncoded")}
+            if action == "checkout" and allowed_in is True:
+                return {"ok": True, "already_done": True, "action": "checkout", "state": s_json.get("leaveAttStatUnEncoded")}
+        except Exception:
+            pass
+
     payload: dict[str, Any] = {"mode": "getStatus"}
     if csrf:
         payload["conreqcsr"] = csrf
@@ -200,6 +217,23 @@ def _tool_attendance(action: str, args: dict[str, Any]) -> dict[str, Any]:
     authed, csrf, url = _bootstrap_csrf(opener, cj)
     if not authed:
         return {"ok": False, "authenticated": False, "state": "logged_out", "url": url}
+
+    # Guard against double-punching if already in target state
+    status_payload: dict[str, Any] = {"mode": "getStatus"}
+    if csrf:
+        status_payload["conreqcsr"] = csrf
+        status_payload["zccpn"] = csrf
+    s_code, _, s_body = _post_attendance(opener, status_payload)
+    if s_code < 400:
+        try:
+            s_json = json.loads(s_body)
+            allowed_in = s_json.get("allowedToCheckIn")
+            if action == "checkin" and allowed_in is False:
+                return {"ok": True, "already_done": True, "action": "checkin", "state": s_json.get("leaveAttStatUnEncoded")}
+            if action == "checkout" and allowed_in is True:
+                return {"ok": True, "already_done": True, "action": "checkout", "state": s_json.get("leaveAttStatUnEncoded")}
+        except Exception:
+            pass
 
     lat = args.get("latitude") or DEFAULT_LAT
     lng = args.get("longitude") or DEFAULT_LNG
