@@ -13,8 +13,11 @@ import os
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler
 from typing import Any
+
+IST = timezone(timedelta(hours=5, minutes=30))
 
 DEFAULT_ZOHO_URL = os.environ.get("ZOHO_URL", "https://people.zoho.com/appstrail").rstrip("/")
 if DEFAULT_ZOHO_URL.endswith("/zp"):
@@ -35,26 +38,33 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "zoho_holidays",
+        "description": "Fetch official Zoho People holidays for the current year and check if today (IST) is a holiday.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "zoho_checkin",
-        "description": "Perform Zoho People Check-In using saved browser cookies and spoofed GPS coordinates.",
+        "description": "Perform Zoho People Check-In using saved browser cookies and spoofed GPS coordinates (skips automatically on official Zoho holidays unless force=true).",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "latitude": {"type": "number", "description": "Optional latitude override"},
                 "longitude": {"type": "number", "description": "Optional longitude override"},
                 "note": {"type": "string", "description": "Optional check-in note"},
+                "force": {"type": "boolean", "description": "Bypass holiday check"},
             },
         },
     },
     {
         "name": "zoho_checkout",
-        "description": "Perform Zoho People Check-Out using saved browser cookies and spoofed GPS coordinates.",
+        "description": "Perform Zoho People Check-Out using saved browser cookies and spoofed GPS coordinates (skips automatically on official Zoho holidays unless force=true).",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "latitude": {"type": "number", "description": "Optional latitude override"},
                 "longitude": {"type": "number", "description": "Optional longitude override"},
                 "note": {"type": "string", "description": "Optional check-out note"},
+                "force": {"type": "boolean", "description": "Bypass holiday check"},
             },
         },
     },
@@ -150,6 +160,98 @@ def _post_attendance(
         return err.code, str(err.geturl()), err.read().decode("utf-8", errors="ignore")
 
 
+def _fetch_holidays(opener: urllib.request.OpenerDirector, csrf: str, year: int) -> list[dict[str, Any]]:
+    """Fetch official Zoho People holidays for the given year via listHolidays.zp."""
+    params: dict[str, Any] = {
+        "from": f"01-Jan-{year}",
+        "to": f"31-Dec-{year}",
+        "method": "view",
+        "reqFor": "list_view",
+    }
+    if csrf:
+        params["conreqcsr"] = csrf
+        params["zccpn"] = csrf
+    req = urllib.request.Request(
+        f"{DEFAULT_ZOHO_URL}/listHolidays.zp",
+        data=urllib.parse.urlencode(params).encode("utf-8"),
+        headers={
+            "Referer": f"{DEFAULT_ZOHO_URL}/zp",
+            "Origin": "https://people.zoho.com",
+            "X-Requested-With": "XMLHttpRequest",
+            "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+        },
+        method="POST",
+    )
+    resp = opener.open(req, timeout=20)
+    raw = resp.read().decode("utf-8", errors="ignore").strip()
+    if not raw:
+        return []
+    data = json.loads(raw)
+    return data if isinstance(data, list) else []
+
+
+def _check_today_holiday(opener: urllib.request.OpenerDirector, csrf: str) -> dict[str, Any]:
+    """Check whether today (IST) is an official Zoho People holiday."""
+    now_ist = datetime.now(IST)
+    today_str = now_ist.strftime("%Y-%m-%d")
+    holidays = _fetch_holidays(opener, csrf, now_ist.year)
+    for h in holidays:
+        if h.get("isoptional", 0) == 1:
+            continue
+        for day in h.get("daydetails", []):
+            if day.get("date") == today_str and not day.get("ishalfday", False):
+                return {
+                    "is_holiday": True,
+                    "date": today_str,
+                    "holiday_name": h.get("name"),
+                    "holiday": h,
+                    "total_holidays": len(holidays),
+                }
+    return {"is_holiday": False, "date": today_str, "total_holidays": len(holidays), "holidays": holidays}
+
+
+def _tool_holidays() -> dict[str, Any]:
+    cookies, err = _load_cookies()
+    if err:
+        return {"ok": False, "authenticated": False, "error": err}
+    opener, cj = _build_opener(cookies)
+    authed, csrf, url = _bootstrap_csrf(opener, cj)
+    if not authed:
+        return {"ok": False, "authenticated": False, "state": "logged_out", "url": url}
+    try:
+        info = _check_today_holiday(opener, csrf)
+        simplified = [
+            {
+                "name": h.get("name"),
+                "from_date": h.get("from_date"),
+                "to_date": h.get("to_date"),
+                "optional": bool(h.get("isoptional", 0)),
+            }
+            for h in (info.get("holidays") or [_ for _ in []])
+        ]
+        if info["is_holiday"]:
+            now_ist = datetime.now(IST)
+            simplified = [
+                {
+                    "name": h.get("name"),
+                    "from_date": h.get("from_date"),
+                    "to_date": h.get("to_date"),
+                    "optional": bool(h.get("isoptional", 0)),
+                }
+                for h in _fetch_holidays(opener, csrf, now_ist.year)
+            ]
+        return {
+            "ok": True,
+            "authenticated": True,
+            "today_ist": info["date"],
+            "is_holiday": info["is_holiday"],
+            "holiday_name": info.get("holiday_name"),
+            "holidays": simplified,
+        }
+    except Exception as exc:
+        return {"ok": False, "authenticated": True, "error": f"Failed to fetch holidays: {exc}"}
+
+
 def _tool_auth_status() -> dict[str, Any]:
     cookies, err = _load_cookies()
     return {
@@ -170,6 +272,22 @@ def _tool_status() -> dict[str, Any]:
     authed, csrf, url = _bootstrap_csrf(opener, cj)
     if not authed:
         return {"ok": False, "authenticated": False, "state": "logged_out", "url": url}
+
+    if not args.get("force"):
+        try:
+            hol = _check_today_holiday(opener, csrf)
+            if hol.get("is_holiday"):
+                return {
+                    "ok": True,
+                    "skipped": True,
+                    "reason": "official_zoho_holiday",
+                    "action": action,
+                    "date": hol.get("date"),
+                    "holiday_name": hol.get("holiday_name"),
+                    "message": f"Skipped {action}: today ({hol.get('date')}) is an official Zoho People holiday ({hol.get('holiday_name')}).",
+                }
+        except Exception:
+            pass
 
     # Guard against double-punching if already in target state
     status_payload: dict[str, Any] = {"mode": "getStatus"}
@@ -217,6 +335,22 @@ def _tool_attendance(action: str, args: dict[str, Any]) -> dict[str, Any]:
     authed, csrf, url = _bootstrap_csrf(opener, cj)
     if not authed:
         return {"ok": False, "authenticated": False, "state": "logged_out", "url": url}
+
+    if not args.get("force"):
+        try:
+            hol = _check_today_holiday(opener, csrf)
+            if hol.get("is_holiday"):
+                return {
+                    "ok": True,
+                    "skipped": True,
+                    "reason": "official_zoho_holiday",
+                    "action": action,
+                    "date": hol.get("date"),
+                    "holiday_name": hol.get("holiday_name"),
+                    "message": f"Skipped {action}: today ({hol.get('date')}) is an official Zoho People holiday ({hol.get('holiday_name')}).",
+                }
+        except Exception:
+            pass
 
     # Guard against double-punching if already in target state
     status_payload: dict[str, Any] = {"mode": "getStatus"}
@@ -268,6 +402,8 @@ def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return _tool_auth_status()
     if name == "zoho_status":
         return _tool_status()
+    if name == "zoho_holidays":
+        return _tool_holidays()
     if name == "zoho_checkin":
         return _tool_attendance("checkin", args)
     if name == "zoho_checkout":
